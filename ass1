@@ -1,0 +1,76 @@
+#include <stdio.h>
+#include <pthread.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+void *reader(void *);
+void *writer(void *);
+
+// --- Shared Resources ---
+int shared_buffer = 0; // The shared data
+pthread_mutex_t mutex1 = PTHREAD_MUTEX_INITIALIZER; // Protects read_count
+pthread_mutex_t wrt = PTHREAD_MUTEX_INITIALIZER;    // Protects the shared_buffer
+int read_count = 0;
+// --- End Shared Resources ---
+
+int main() {
+    pthread_t rd1, rd2, wr;
+
+    pthread_create(&wr, NULL, writer, NULL);
+    pthread_create(&rd1, NULL, reader, NULL);
+    pthread_create(&rd2, NULL, reader, NULL);
+
+    pthread_join(wr, NULL);
+    pthread_join(rd1, NULL);
+    pthread_join(rd2, NULL);
+
+    return 0;
+}
+
+void *reader(void *argp) {
+    while (1) {
+        // --- Entry Section for Reader ---
+        pthread_mutex_lock(&mutex1);
+        read_count++;
+        if (read_count == 1) {
+            pthread_mutex_lock(&wrt); // First reader in blocks any writers
+        }
+        pthread_mutex_unlock(&mutex1);
+
+        // --- Critical Section (Reading) ---
+        // This is a NON-DESTRUCTIVE read.
+        // Notice there is no 'flag' check or change.
+        printf("Reader thread=%ld: read item = %d\n", syscall(SYS_gettid), shared_buffer);
+
+        // --- Exit Section for Reader ---
+        pthread_mutex_lock(&mutex1);
+        read_count--;
+        if (read_count == 0) {
+            pthread_mutex_unlock(&wrt); // Last reader out unblocks writers
+        }
+        pthread_mutex_unlock(&mutex1);
+
+        sleep(1); // Simulate time
+    }
+    return NULL;
+}
+
+void *writer(void *argp) {
+    int item = 0;
+    while (1) {
+        // --- Critical Section (Writing) ---
+        // Writer only needs to lock 'wrt' to get exclusive access
+        pthread_mutex_lock(&wrt);
+
+        // Write to the shared data
+        item++; // Just write a new value
+        shared_buffer = item;
+        printf("Writer: wrote item = %d\n", shared_buffer);
+
+        pthread_mutex_unlock(&wrt);
+        // --- End Critical Section ---
+
+        sleep(2); // Simulate time
+    }
+    return NULL;
+}
